@@ -1,0 +1,498 @@
+!SW3
+enable
+configure terminal
+hostname SW3
+
+! --- Configuración de Seguridad y SSH ---
+username 20252247 password Fe2024
+username opelegrino secret Fe2024
+ip domain-name itla.edu.do
+
+! Generar llaves (El simulador te pedirá un número, escribe 1024 y presiona Enter)
+crypto key generate rsa 
+
+line vty 0 4
+ transport input ssh
+ login local
+ exit
+
+! --- Creación de VLANs ---
+vlan 300
+ name Estudiantes
+vlan 500
+ name Academicos
+vlan 999
+ name Nativa-Administrativa
+exit
+
+! --- IP de Gestión para SW3 ---
+interface vlan 999
+ ip address 192.168.99.10 255.255.255.0
+ no shutdown
+ exit
+ip default-gateway 192.168.99.1
+
+! --- Asignación de Puertos (Red Unificada LAN 32.0) ---
+! Puerto que sube hacia R3
+interface GigabitEthernet0/1
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ exit
+
+! Puertos hacia la PC Mella, Servidor, WLC y APs 
+! (Ajusta los números si usaste puertos diferentes al 1, 2, 3 y 4)
+interface range FastEthernet0/1 - 4
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ exit
+
+! Si conectaste algún equipo en el otro puerto Gigabit (Gig0/2):
+interface GigabitEthernet0/2
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ exit
+
+end
+write memory
+! SW1 — VLANs + LACP + STP ROOT
+! ============================================
+enable
+configure terminal
+hostname SW1
+
+! --- Seguridad y SSH ---
+username 20252203 password Fe2024
+username opelegrino secret Fe2024
+ip domain-name itla.edu.do
+crypto key generate rsa  ! (Escribe 1024 cuando lo pida)
+line vty 0 4
+ transport input ssh
+ login local
+exit
+
+! --- Crear VLANs ---
+vlan 300
+ name Estudiantes
+vlan 500
+ name Academicos
+vlan 999
+ name Nativa-Administrativa
+exit
+
+! --- STP: SW1 es Puente Raíz ---
+spanning-tree vlan 300,500,999 root primary
+
+! --- Puertos de Acceso ---
+interface range Fa0/9, Fa0/17
+ switchport mode access
+ switchport access vlan 500
+ spanning-tree portfast
+exit
+
+! --- EtherChannel LACP (Hacia SW2) ---
+interface range Fa0/23-24
+ channel-protocol lacp
+ channel-group 1 mode active
+ no shutdown
+exit
+
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 300,500,999
+exit
+
+! --- Trunk hacia R1 ---
+interface Gig0/2
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 300,500,999
+ no shutdown
+exit
+
+! --- IP de Gestión ---
+interface vlan 999
+ ip address 192.168.99.11 255.255.255.0
+ no shutdown
+exit
+ip default-gateway 192.168.99.1
+
+end
+write memory
+
+SW2 — Configuración completa:
+! ============================================
+! SW2 — VLANs + LACP + puertos acceso
+! ============================================
+enable
+configure terminal
+hostname SW2
+
+! --- Seguridad y SSH ---
+username 20252203 password Fe2024
+username opelegrino secret Fe2024
+ip domain-name itla.edu.do
+crypto key generate rsa  ! (Escribe 1024 cuando lo pida)
+line vty 0 4
+ transport input ssh
+ login local
+exit
+
+! --- Crear VLANs ---
+vlan 300
+ name Estudiantes
+vlan 500
+ name Academicos
+vlan 999
+ name Nativa-Administrativa
+exit
+
+! --- Puertos de Acceso ---
+interface range Fa0/5, Fa0/6, Fa0/20
+ switchport mode access
+ switchport access vlan 300
+ spanning-tree portfast
+exit
+
+! --- EtherChannel LACP (Hacia SW1) ---
+interface range Fa0/23-24
+ channel-protocol lacp
+ channel-group 1 mode active
+ no shutdown
+exit
+
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 300,500,999
+exit
+
+! --- Trunk hacia R4 ---
+interface Gig0/2
+ switchport mode trunk
+ switchport trunk native vlan 999
+ switchport trunk allowed vlan 300,500,999
+ no shutdown
+exit
+
+! --- IP de Gestión (Faltaba en tu código original) ---
+interface vlan 999
+ ip address 192.168.99.12 255.255.255.0
+ no shutdown
+exit
+ip default-gateway 192.168.99.1
+
+end
+write memory
+
+
+R3 — Configuración WAN completa
+--------------------------------
+
+! ============================================
+! R3 — INTERFACES WAN (intermediario)
+! ============================================
+enable
+configure terminal
+hostname R3
+username 20252203 password Fe2024
+username opelegrino secret Fe2024
+ip domain-name itla.edu.do
+crypto key generate rsa  ! (Sugerido 1024 bits)
+line vty 0 4
+ transport input ssh
+ login local
+exit
+
+! --- Interfaz WAN hacia R2 ---
+interface Serial0/0/0
+ ip address 192.168.100.5 255.255.255.252
+ no shutdown
+ exit
+
+! --- Interfaz LAN hacia SW3 ---
+interface GigabitEthernet0/0
+ ip address 192.168.32.1 255.255.255.0
+ ip helper-address 192.168.100.6
+ no shutdown
+ exit
+
+! --- Enrutamiento ---
+! Ruta por defecto hacia R2 (R2 se encarga de conocer las VLANs y salir a internet)
+ip route 0.0.0.0 0.0.0.0 192.168.100.6
+
+end
+write memory
+
+
+! ============================================
+! R2 — SERVIDOR DHCP CENTRAL
+! ============================================
+
+enable
+configure terminal
+hostname R2
+
+interface Se0/0/1
+ ip address 192.168.100.6 255.255.255.252
+ no shutdown
+ clock rate 64000
+ exit
+
+interface Se0/0/0
+ ip address 192.168.100.10 255.255.255.252
+ no shutdown
+ clock rate 64000
+ exit
+
+R2
+interface Gig0/1
+ ip address 192.168.100.2 255.255.255.252
+ no shutdown
+ exit
+
+
+! --- DHCP: Excluir IPs de routers y gateways ---
+ip dhcp excluded-address 192.168.30.1 192.168.30.10
+ip dhcp excluded-address 192.168.50.1 192.168.50.10
+ip dhcp excluded-address 192.168.99.1 192.168.99.10
+ip dhcp excluded-address 192.168.32.1 192.168.32.10
+
+
+! --- Pool VLAN 300 - Estudiantes ---
+ip dhcp pool VLAN300-ESTUDIANTES
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+ dns-server 192.168.32.5
+ domain-name estudiantes.itla.edu.do
+ exit
+
+! --- Pool VLAN 500 - Académicos ---
+ip dhcp pool VLAN500-ACADEMICOS
+ network 192.168.50.0 255.255.255.0
+ default-router 192.168.50.1
+ dns-server 192.168.32.5
+ domain-name academicos.itla.edu.do
+ exit
+
+! --- Pool VLAN 999 - Administrativa ---
+ip dhcp pool VLAN999-ADMIN
+ network 192.168.99.0 255.255.255.0
+ default-router 192.168.99.1
+ dns-server 192.168.32.5
+ exit
+
+
+! --- Pool LAN de R2 (para Mella-Admin, etc.) ---
+ip dhcp pool LAN-R2
+ network 192.168.32.0 255.255.255.0
+ default-router 192.168.32.1
+ dns-server 192.168.32.5
+ exit
+! --- 2. Ruta hacia la LAN de R3 (Mella) ---
+ip route 192.168.32.0 255.255.255.0 192.168.100.5
+
+! --- 3. Rutas PRINCIPALES hacia VLANs (vía R4 - El Activo HSRP) ---
+ip route 192.168.30.0 255.255.255.0 192.168.100.9
+ip route 192.168.50.0 255.255.255.0 192.168.100.9
+ip route 192.168.99.0 255.255.255.0 192.168.100.9
+
+! --- 4. Rutas FLOTANTES de respaldo hacia VLANs (vía R1 - El Standby HSRP) ---
+ip route 192.168.30.0 255.255.255.0 192.168.100.1 10
+ip route 192.168.50.0 255.255.255.0 192.168.100.1 10
+ip route 192.168.99.0 255.255.255.0 192.168.100.1 10
+
+end
+write memory
+
+! ============================================
+! R1 — SUBINTERFACES + HELPER + HSRP
+! ============================================
+enable
+configure terminal
+hostname R1
+
+
+R1
+interface Gig0/1
+ ip address 192.168.100.1 255.255.255.252
+ no shutdown
+ exit
+
+! --- Interfaz física hacia SW1 (DEBE estar up) ---
+interface Gig0/0
+ no ip address
+ no shutdown
+ exit
+
+! *** SUBINTERFAZ VLAN 300 ***
+interface Gig0/0.300
+ encapsulation dot1q 300
+ ip address 192.168.30.2 255.255.255.0
+ ip helper-address 192.168.100.6
+ exit
+
+! *** SUBINTERFAZ VLAN 500 ***
+interface Gig0/0.500
+ encapsulation dot1q 500
+ ip address 192.168.50.2 255.255.255.0
+ ip helper-address 192.168.100.6
+ exit
+
+! *** SUBINTERFAZ VLAN 999 (nativa) ***
+interface Gig0/0.999
+ encapsulation dot1q 999 native
+ ip address 192.168.99.2 255.255.255.0
+ ip helper-address 192.168.100.6
+ exit
+
+! --- HSRP en R1 (standby, prioridad 100) ---
+
+interface Gig0/0.300
+ encapsulation dot1q 300
+ ip address 192.168.30.2 255.255.255.0
+ standby 1 ip 192.168.30.1
+ standby 1 priority 100
+ standby 1 preempt
+!
+interface Gig0/0.500
+ encapsulation dot1q 500
+ ip address 192.168.50.2 255.255.255.0
+ standby 1 ip 192.168.50.1
+ standby 1 priority 100
+ standby 1 preempt
+!
+interface Gig0/0.999
+ encapsulation dot1q 999 native
+ ip address 192.168.99.2 255.255.255.0
+ standby 1 ip 192.168.99.1
+ standby 1 priority 100
+ standby 1 preempt
+ip route 0.0.0.0 0.0.0.0 192.168.100.2
+end
+write memory
+
+
+-----
+R3
+----
+interface Gig0/0
+ ip address 192.168.32.1 255.255.255.0
+ no shutdown
+ exit
+
+
+! ============================================
+! R4 — SUBINTERFACES + HELPER + HSRP ACTIVO
+! ============================================
+enable
+configure terminal
+hostname R4
+
+! --- Interfaz WAN hacia R2 ---
+interface Se0/0/0
+ ip address 192.168.100.9 255.255.255.252
+ no shutdown
+ exit
+
+! --- Interfaz física hacia SW2 (DEBE estar up) ---
+interface Gig0/1
+ no ip address
+ no shutdown
+ exit
+
+! *** SUBINTERFAZ VLAN 300 ***
+interface Gig0/1.300
+ encapsulation dot1q 300
+ ip address 192.168.30.3 255.255.255.0
+ standby 1 ip 192.168.30.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+! *** SUBINTERFAZ VLAN 500 ***
+interface Gig0/1.500
+ encapsulation dot1q 500
+ ip address 192.168.50.3 255.255.255.0
+ standby 1 ip 192.168.50.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+
+! *** SUBINTERFAZ VLAN 999 (nativa) ***
+interface Gig0/1.999
+ encapsulation dot1q 999 native
+ ip address 192.168.99.3 255.255.255.0
+ standby 1 ip 192.168.99.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+! --- HSRP en R4 (ACTIVO, prioridad 150) ---
+interface Gig0/1.300
+ip helper-address 192.168.100.10
+ standby 1 ip 192.168.30.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+interface Gig0/1.500
+ip helper-address 192.168.100.10
+ standby 1 ip 192.168.50.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+interface Gig0/1.999
+ip helper-address 192.168.100.10
+ standby 1 ip 192.168.99.1
+ standby 1 priority 150
+ standby 1 preempt
+ exit
+
+end
+write memory
+
+
+
+Rutas estáticas — todas las necesarias
+
+ip route 0.0.0.0 0.0.0.0 192.168.100.10
+end
+write memory
+
+
+En R2 (MUY IMPORTANTE para que DHCP funcione):
+! R2 debe saber llegar a las VLANs para enviar el OFFER
+enable
+configure terminal
+! Rutas hacia las VLANs a través de R3 (para las peticiones que vienen de R1)
+ip route 192.168.30.0 255.255.255.0 192.168.100.5
+ip route 192.168.50.0 255.255.255.0 192.168.100.5
+ip route 192.168.99.0 255.255.255.0 192.168.100.5
+
+! Hacia la red local de R3 (Donde está Mella-Admin)
+ip route 192.168.32.0 255.255.255.0 192.168.100.5
+
+! Rutas hacia las VLANs a través de la conexión directa con R4
+! (Asumiendo que R4 está en la Serial 0/0/0 de R2 con la IP .9)
+ip route 192.168.30.0 255.255.255.0 192.168.100.9
+ip route 192.168.50.0 255.255.255.0 192.168.100.9
+ip route 192.168.99.0 255.255.255.0 192.168.100.9
+write memory
+
+En R4:
+! Hacia R2 LAN y redes de R1 (vía R2)
+ip route 192.168.32.0 255.255.255.0 192.168.100.10
+ip route 192.168.100.0 255.255.255.252 192.168.100.10
+ip route 192.168.100.4 255.255.255.252 192.168.100.10
+end
+write memory
+
+
+
+
